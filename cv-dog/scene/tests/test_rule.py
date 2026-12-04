@@ -80,22 +80,23 @@ def person(pid, x=640.0, arms_up=False, left=None, right=None):
 class Timeline:
     """Frames at FPS: each `add(seconds, people_at(t))` appends frames."""
 
-    def __init__(self):
+    def __init__(self, fps=FPS):
+        self.fps = fps
         self.t = 0.0
         self.frames = []
 
     def add(self, seconds, people):
-        n = round(seconds * FPS)
+        n = round(seconds * self.fps)
         for _ in range(n):
             ps = people(self.t) if callable(people) else people
             self.frames.append({"time": round(self.t, 4), "width": W, "height": H, "objects": ps})
-            self.t += 1.0 / FPS
+            self.t += 1.0 / self.fps
         return self
 
-    def run(self):
+    def run(self, profile=None):
         with tempfile.TemporaryDirectory() as tmp:
             g = pathlib.Path(tmp) / "graph.json"
-            g.write_text(json.dumps(scene.graph()))
+            g.write_text(json.dumps(scene.graph(profile)))
             f = pathlib.Path(tmp) / "frames.jsonl"
             f.write_text("\n".join(json.dumps(x) for x in self.frames))
             done = subprocess.run(
@@ -133,6 +134,25 @@ class DogRule(unittest.TestCase):
         self.assertEqual(len(wags), 1, commands(ev))
         held_from = start + 0.9
         self.assertAlmostEqual(wags[0]["time"] - held_from, 0.5, delta=0.05)
+
+    def test_every_profile_s_graph_is_accepted(self):
+        # rule-test checks the whole graph before it runs the rule.
+        tl = Timeline().add(1, [person(1)])
+        for profile in scene.profiles():
+            with self.subTest(profile=profile):
+                self.assertEqual(names(tl.run(profile)), ["owner"])
+
+    def test_on_a_slow_machine_a_gesture_takes_three_readings(self):
+        # 1.5 frames a second: two frames already span more than the hold.
+        fps = 1.5
+        tl = Timeline(fps).add(2 / fps, [person(1)])
+        tl.add(2 / fps, [person(1, right=("thumb_up", None))]).add(2 / fps, [person(1)])
+        self.assertEqual(names(tl.run()), ["owner"])
+        tl.add(3 / fps, [person(1, right=("thumb_up", None))])
+        self.assertEqual(names(tl.run()), ["owner", "wag"])
+        # Paws up likewise.
+        tl = Timeline(fps).add(2 / fps, [person(1)]).add(2 / fps, [person(1, arms_up=True)])
+        self.assertEqual(names(tl.run()), ["owner"])
 
     def test_every_static_gesture(self):
         mapping = {

@@ -17,6 +17,12 @@
 
 -- Seconds a gesture or pose must hold before the dog reacts.
 local HOLD_S = 0.5
+-- ...and the frames in a row it must be read on. `held` alone takes two (one
+-- as it starts, one HOLD_S later); at camera rates a hold is many more. On a
+-- slow machine (a frame or two a second) two misread frames in a row would
+-- already make a command, so it takes a third. Above ~4 fps this changes
+-- nothing.
+local MIN_READINGS = 3
 -- Least classifier confidence for a hand gesture to count.
 local MIN_GESTURE = 0.5
 -- Least confidence for a body keypoint to count.
@@ -70,6 +76,14 @@ local function emit(command, extra)
 end
 
 local function seen(p) return p and pose.visible(p, MIN_KEYPOINT) end
+
+-- `held`, and read on at least MIN_READINGS frames in a row.
+state.readings = state.readings or {}
+local function steady(key, on, seconds)
+  local n = on and (state.readings[key] or 0) + 1 or 0
+  state.readings[key] = n
+  return held(key, on, seconds) and n >= MIN_READINGS
+end
 
 -- People present now, by track id.
 local people = {}
@@ -169,7 +183,7 @@ local quiet = state.quiet_until and now < state.quiet_until
 -- Static gestures: held, then once per hold.
 for gesture, command in pairs(COMMANDS) do
   local on = shown == gesture
-  local fire = once("g:" .. gesture, held("g:" .. gesture, on, HOLD_S))
+  local fire = once("g:" .. gesture, steady("g:" .. gesture, on, HOLD_S))
   local barking = (gesture == "closed_fist" or gesture == "open_palm") and quiet
   if fire and not barking then emit(command) end
 end
@@ -179,7 +193,7 @@ local k = me.kp
 local up = seen(k.left_wrist) and seen(k.left_shoulder) and seen(k.right_wrist)
   and seen(k.right_shoulder) and k.left_wrist.y < k.left_shoulder.y
   and k.right_wrist.y < k.right_shoulder.y
-if once("beg", held("beg", up, HOLD_S)) then emit("beg") end
+if once("beg", steady("beg", up, HOLD_S)) then emit("beg") end
 
 -- Walking / running: the owner's box centre, smoothed.
 local x = (me.box.x1 + me.box.x2) / 2

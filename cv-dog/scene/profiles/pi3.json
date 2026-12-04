@@ -1,0 +1,15 @@
+{
+  "description": "A Raspberry Pi 3 or a board like it: hand models only for a raised hand, a smaller pose input, a smaller camera image.",
+  "graph": {
+    "nodes": {
+      "pose": {"pre": {"width": 192}},
+      "left_hand_roi": {"max": 2, "keypoints": [{"keypoint": "left_wrist", "above": "left_elbow"}]},
+      "right_hand_roi": {"max": 2, "keypoints": [{"keypoint": "right_wrist", "above": "right_elbow"}]}
+    }
+  },
+  "scene": {
+    "nodes": {
+      "camera": {"config": {"launch_args": {"input": {"width": 640, "height": 480, "fps": 15}}}}
+    }
+  }
+}

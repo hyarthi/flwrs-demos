@@ -33,14 +33,14 @@
     "left_hand_roi": {
       "type": "crop",
       "max": 4,
-      "center_keypoint": 9,
+      "center_keypoint": "left_wrist",
       "size_keypoints": [
-        7,
-        9
+        "left_elbow",
+        "left_wrist"
       ],
       "rotate": {
-        "from": 7,
-        "to": 9,
+        "from": "left_elbow",
+        "to": "left_wrist",
         "angle": 90.0
       },
       "scale": 0.9,
@@ -97,14 +97,14 @@
     "right_hand_roi": {
       "type": "crop",
       "max": 4,
-      "center_keypoint": 10,
+      "center_keypoint": "right_wrist",
       "size_keypoints": [
-        8,
-        10
+        "right_elbow",
+        "right_wrist"
       ],
       "rotate": {
-        "from": 8,
-        "to": 10,
+        "from": "right_elbow",
+        "to": "right_wrist",
         "angle": 90.0
       },
       "scale": 0.9,

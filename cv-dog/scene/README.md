@@ -11,6 +11,7 @@ and [`../run`](../run); the page is described in [`../README.md`](../README.md).
 ./install                         # the newest flwrs release (a v<version> tag)
 ./install --ref main              # or a flwrs branch, tag or commit
 ./install --flwrs ~/src/flwrs     # or a local flwrs checkout, as it is (development)
+./install --no-build              # or no build: the server and packages already in bin/ and packages/
 ./run                             # then open http://127.0.0.1:8078/
 ./run --video clip.mjpeg          # a looped MJPEG recording instead of the camera
 ```
@@ -38,6 +39,38 @@ UI). It:
    scene from [`scene.json`](scene.json) (an earlier `cv-dog` scene is
    deleted first), uploads the models, checks the scene has no problems, and
    stops the server.
+
+**On a small machine** (a Raspberry Pi, say), building flwrs takes long and
+needs Rust and Node.js there. Build on another machine for this one instead
+(the same OS and CPU: for a 64-bit Raspberry Pi OS, `aarch64` Linux with a
+glibc no newer than the Pi's; a Linux container on an Apple Silicon Mac does
+it natively), put the server in `bin/flwrs-app` and the plugin packages
+(`*-linux-aarch64.zip`) in `packages/`, and run `./install --no-build`
+there: it checks the server runs, then does steps 3 and 4. It needs only
+curl and python3.
+
+**Profiles: the full demo, or a Raspberry Pi 3.** `./install --profile pi3`
+(`-SceneProfile pi3` on Windows) sets the scene up for a Raspberry Pi 3 or a
+board like it; the default, `full`, is the demo as described here, for a
+laptop or anything faster. A profile is a file in `profiles/` whose `graph`
+and `scene` are JSON merge patches over `graph.json` and `scene.json`; the
+installer records the one it used in `.data/profile`, and `./run` follows
+it (`CV_DOG_PROFILE` overrides it for `setup.py`). `pi3`:
+
+- the hand models run only for a raised hand: each hand crop takes a person
+  only while that wrist is above its elbow (the crop node's `keypoints`
+  conditions, so it needs a flwrs that has them). Gestures must be made with
+  the forearm raised, as the gesture table shows them. In the test clips this
+  ran the hand models about a third as often, with the same commands;
+- a narrower pose input (192 × 256, as tall as before) and at most two
+  people's hands;
+- the camera at 640 × 480, 15 fps.
+
+On a Pi 3 (1.2 GHz once warm; a heatsink keeps it at 1.4) the full graph
+manages about 1.5 frames a second with someone in view. At that rate a
+gesture takes about 1.5–2 s to register (three readings, below), bark (quick
+fist–palm switches) and run are out of reach, and walking is caught only
+partly. Hold each gesture still for a couple of seconds.
 
 Everything it makes is gitignored and stays in `cv-dog/`. Re-running it is
 safe. `./run` starts the server, points the vision node at the camera (or
@@ -71,7 +104,8 @@ down properly) and then ends the server process.
 | `plugins.txt` | The flwrs plugins the scene uses: what the installer builds. |
 | `config.toml` | The demo's flwrs server settings (ports 8077 and 8090, data in `.data/`). |
 | `setup.py` | The REST calls the scripts make (Python 3, standard library only). |
-| `scene.py` | Reads `scene.json` / `graph.json` with their includes. |
+| `scene.py` | Reads `scene.json` / `graph.json` with their includes, and a profile over them. |
+| `profiles/` | Profiles for other kinds of machine (`pi3.json`): changes to the graph and the scene. |
 | `tests/test_rule.py` | Tests of `dog.lua` on made-up frames. |
 
 ## The graph
@@ -113,7 +147,10 @@ is sent when it happens, not repeated every frame.
 | `stop` | the owner stopped moving |
 
 Every gesture and pose must hold for 0.5 s before the dog reacts (gait
-changes 0.3 s), and fires once per hold. 🤟 "I love you" is free.
+changes 0.3 s), and fires once per hold. It must also be read on three
+frames in a row, which only matters on a slow machine: at a frame or two a
+second, two misread frames would otherwise already span the 0.5 s, so there a
+gesture takes about 1.5–2 s. 🤟 "I love you" is free.
 
 Directions stay as the camera image shows them. The page mirrors them by
 default, so the dog walks the way the person walks on a mirrored screen
@@ -131,7 +168,8 @@ runs in a node (same Lua sandbox, timers on the frames' clock), with no
 camera and no models. They use the plugin binary `./install` built, or the
 one `FLWRS_CV_SOURCE` names. They cover the owner (first person, leaving,
 the cool-off, someone else's hands ignored), every gesture's 0.5 s hold and
-once-per-hold, bark, paws up, and walking, running and stopping.
+once-per-hold, the three readings at a slow frame rate, bark, paws up,
+and walking, running and stopping.
 
 To try the whole graph on a recording without the server:
 

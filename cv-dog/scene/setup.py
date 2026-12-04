@@ -10,6 +10,8 @@
     setup.py input-camera            the vision node reads the camera (scene.json's input)
     setup.py input-video <file>      ... or loops an MJPEG recording
 
+The profile (scene.py): $CV_DOG_PROFILE, else the one the installer recorded
+in .data/profile, else "full".
 The server: $FLWRS_API, else http://127.0.0.1:8077/api (scene/config.toml).
 Re-running is safe: plugins are upgraded in place, and an existing scene
 named like this one is deleted and created again.
@@ -29,6 +31,18 @@ sys.path.insert(0, str(HERE))
 import scene as scene_files  # noqa: E402
 
 API = os.environ.get("FLWRS_API", "http://127.0.0.1:8077/api")
+PROFILE_FILE = HERE.parent / ".data" / "profile"
+
+
+def profile():
+    name = os.environ.get("CV_DOG_PROFILE")
+    if not name and PROFILE_FILE.is_file():
+        name = PROFILE_FILE.read_text().strip()
+    return name or scene_files.FULL
+
+
+def scene_spec():
+    return scene_files.scene(profile())
 
 
 class ApiError(Exception):
@@ -115,7 +129,7 @@ def find_scene(name):
 
 
 def build_scene(models):
-    spec = scene_files.scene()
+    spec = scene_spec()
     name = spec["name"]
     old = find_scene(name)
     if old:
@@ -155,7 +169,7 @@ def build_scene(models):
 
 
 def set_enabled(on):
-    s = find_scene(scene_files.scene()["name"])
+    s = find_scene(scene_spec()["name"])
     if not s:
         sys.exit("no cv-dog scene: run ./install first")
     call("POST", f"/scenes/by-id/{s['id']}/{'enable' if on else 'disable'}", timeout=300)
@@ -163,7 +177,7 @@ def set_enabled(on):
 
 def set_input(source):
     """Points the camera node at `source` (a launch-args `input`), if it differs."""
-    spec = scene_files.scene()
+    spec = scene_spec()
     s = find_scene(spec["name"])
     if not s:
         sys.exit("no cv-dog scene: run ./install first")
@@ -182,7 +196,7 @@ def set_input(source):
 
 
 def status():
-    s = find_scene(scene_files.scene()["name"])
+    s = find_scene(scene_spec()["name"])
     if not s:
         sys.exit("no cv-dog scene")
     st = call("GET", f"/scenes/by-id/{s['id']}/status")
@@ -207,7 +221,7 @@ def main(argv):
     elif cmd == "status":
         status()
     elif cmd == "input-camera":
-        camera = scene_files.scene()["nodes"]["camera"]["config"]["launch_args"]["input"]
+        camera = scene_spec()["nodes"]["camera"]["config"]["launch_args"]["input"]
         set_input(camera)
     elif cmd == "input-video":
         set_input({"type": "mjpeg", "path": argv[1], "fps": 30, "loop": True})

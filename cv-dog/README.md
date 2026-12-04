@@ -30,7 +30,7 @@ The dog obeys one person: the first to enter the picture. When that person leave
 
 ## Run it
 
-The full runbook (the flwrs binary, plugin packages, models, starting the scene) is in [`scene/README.md`](scene/README.md). In short: `./install` once, then `./run`, which starts the scene and serves this page at <http://127.0.0.1:8078/>.
+The full runbook (the flwrs binary, plugin packages, models, starting the scene) is in [`scene/README.md`](scene/README.md). In short: `./install` once, then `./run`, which starts the scene and serves this page at <http://127.0.0.1:8078/>. On a Raspberry Pi 3, install with `--profile pi3`: a lighter setup of the same scene, where gestures are made with the forearm raised and held a little longer.
 
 The page is static, so it also works on its own: from any static server (for example `python3 -m http.server` in this folder, then <http://127.0.0.1:8000/>), or straight from the file. Opened from the file (`file://`), browsers don't let it read the art's files, so you get the text dog.
 

@@ -12,9 +12,21 @@
 #                                scene uses, listed in scene/plugins.txt)
 #   ./install --plugins all      build every flwrs plugin
 #   ./install --debug            debug builds (faster to build, slower to run)
+#   ./install --no-build         build nothing: use the server in bin/ and the
+#                                packages in packages/ as they are (built on
+#                                another machine for this one, e.g. a Raspberry
+#                                Pi); only downloads the models and sets up
+#                                the scene
+#   ./install --profile pi3      set the scene up for a kind of machine: pi3 (a
+#                                Raspberry Pi 3 or a board like it; needs a
+#                                flwrs whose crop node takes keypoint
+#                                conditions); default: full (see
+#                                scene/README.md). Combines with the others,
+#                                e.g. --no-build --profile pi3
 #
 # Needs: git, curl, python3, a C compiler, the Rust toolchain flwrs asks for
-# (its rust-version), Node.js 20.19+ and npm (the server's web UI).
+# (its rust-version), Node.js 20.19+ and npm (the server's web UI). With
+# --no-build, only curl and python3.
 # FLWRS_REPO overrides where flwrs is cloned from (a URL or a local path).
 #
 # install.ps1 is the Windows version: keep the two in step.
@@ -26,6 +38,8 @@ REF=
 SRC=
 PLUGINS=
 PROFILE=release
+BUILD=1
+SCENE_PROFILE=full
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
@@ -36,85 +50,110 @@ while [ $# -gt 0 ]; do
     --flwrs) [ $# -ge 2 ] || die "--flwrs needs a path"; SRC=$(cd "$2" && pwd); shift 2 ;;
     --plugins) [ $# -ge 2 ] || die "--plugins needs a list"; PLUGINS=$(printf '%s' "$2" | tr ',' ' '); shift 2 ;;
     --debug) PROFILE=debug; shift ;;
+    --no-build) BUILD=; shift ;;
+    --profile) [ $# -ge 2 ] || die "--profile needs a name"; SCENE_PROFILE=$2; shift 2 ;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
 
+if [ -z "$BUILD" ] && { [ -n "$REF$SRC$PLUGINS" ] || [ "$PROFILE" != release ]; }; then
+  die "--no-build builds nothing: --ref, --flwrs, --plugins and --debug don't apply"
+fi
+case $SCENE_PROFILE in
+  full) ;;
+  */*|.*|'') die "no profile '$SCENE_PROFILE'" ;;
+  *) [ -f "$DEMO/scene/profiles/$SCENE_PROFILE.json" ] ||
+       die "no profile '$SCENE_PROFILE' (there are: full$(cd "$DEMO/scene/profiles" && for f in *.json; do printf ', %s' "${f%.json}"; done))" ;;
+esac
+
 # --- Tools -------------------------------------------------------------------
 missing=
 need() { command -v "$1" >/dev/null 2>&1 || missing="$missing\n  - $1 ($2)"; }
-need git "https://git-scm.com"
 need curl "https://curl.se"
 need python3 "https://www.python.org (3.8 or newer)"
-need cargo "Rust: https://rustup.rs"
-need node "Node.js 20.19 or newer: https://nodejs.org"
-need npm "comes with Node.js"
-command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1 ||
-  missing="$missing\n  - a C compiler (macOS: xcode-select --install; Debian/Ubuntu: apt install build-essential)"
+if [ -n "$BUILD" ]; then
+  need git "https://git-scm.com"
+  need cargo "Rust: https://rustup.rs"
+  need node "Node.js 20.19 or newer: https://nodejs.org"
+  need npm "comes with Node.js"
+  command -v cc >/dev/null 2>&1 || command -v gcc >/dev/null 2>&1 || command -v clang >/dev/null 2>&1 ||
+    missing="$missing\n  - a C compiler (macOS: xcode-select --install; Debian/Ubuntu: apt install build-essential)"
+fi
 if [ -n "$missing" ]; then
   printf 'install: missing tools:%b\n' "$missing" >&2
   exit 1
 fi
-node_ok=$(node -e 'const [a,b]=process.versions.node.split(".").map(Number); console.log(a>20||(a===20&&b>=19)?1:0)')
-[ "$node_ok" = 1 ] || die "Node.js $(node --version) is too old: the web UI needs 20.19 or newer"
 
-# --- flwrs source -------------------------------------------------------------
-if [ -n "$SRC" ]; then
-  say "Using the flwrs checkout at $SRC (as it is)."
+if [ -z "$BUILD" ]; then
+  # --- Prebuilt ------------------------------------------------------------------
+  [ -x "$DEMO/bin/flwrs-app" ] || die "--no-build: no server at bin/flwrs-app (copy one built for this machine there)"
+  "$DEMO/bin/flwrs-app" --version >/dev/null 2>&1 ||
+    die "--no-build: bin/flwrs-app doesn't run here (built for another OS or CPU?)"
+  ls "$DEMO"/packages/*.zip >/dev/null 2>&1 || die "--no-build: no plugin packages in packages/ (*.zip)"
+  say "Using the server in bin/ and the packages in packages/ as they are:"
+  for z in "$DEMO"/packages/*.zip; do say "  $(basename "$z")"; done
 else
-  SRC=$DEMO/.flwrs
-  if [ -d "$SRC/.git" ]; then
-    say "Updating flwrs in .flwrs/"
-    git -C "$SRC" fetch --quiet --tags origin
+  node_ok=$(node -e 'const [a,b]=process.versions.node.split(".").map(Number); console.log(a>20||(a===20&&b>=19)?1:0)')
+  [ "$node_ok" = 1 ] || die "Node.js $(node --version) is too old: the web UI needs 20.19 or newer"
+
+  # --- flwrs source -------------------------------------------------------------
+  if [ -n "$SRC" ]; then
+    say "Using the flwrs checkout at $SRC (as it is)."
   else
-    say "Cloning $REPO into .flwrs/"
-    git clone --quiet "$REPO" "$SRC"
+    SRC=$DEMO/.flwrs
+    if [ -d "$SRC/.git" ]; then
+      say "Updating flwrs in .flwrs/"
+      git -C "$SRC" fetch --quiet --tags origin
+    else
+      say "Cloning $REPO into .flwrs/"
+      git clone --quiet "$REPO" "$SRC"
+    fi
+    if [ -z "$REF" ]; then
+      # The newest server release: v<version> tags, by version order.
+      REF=$(git -C "$SRC" tag --list 'v*' --sort=-v:refname | head -n 1)
+      [ -n "$REF" ] || die "flwrs has no release (v<version> tag) yet: pick one with --ref <branch|tag|commit>, e.g. --ref main"
+    fi
+    git -C "$SRC" checkout --quiet --detach "$REF" 2>/dev/null ||
+      git -C "$SRC" checkout --quiet --detach "origin/$REF" ||
+      die "no such flwrs ref: $REF"
+    say "flwrs at $REF ($(git -C "$SRC" rev-parse --short HEAD))"
   fi
-  if [ -z "$REF" ]; then
-    # The newest server release: v<version> tags, by version order.
-    REF=$(git -C "$SRC" tag --list 'v*' --sort=-v:refname | head -n 1)
-    [ -n "$REF" ] || die "flwrs has no release (v<version> tag) yet: pick one with --ref <branch|tag|commit>, e.g. --ref main"
+  [ -f "$SRC/Cargo.toml" ] || die "$SRC isn't a flwrs checkout (no Cargo.toml)"
+
+  want=$(sed -n 's/^rust-version *= *"\([0-9.]*\)".*/\1/p' "$SRC/Cargo.toml" | head -n 1)
+  have=$(cd "$SRC" && rustc --version | sed 's/^rustc \([0-9.]*\).*/\1/')
+  older=$(printf '%s\n%s\n' "$want" "$have" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)
+  [ "$older" = "$want" ] || die "Rust $have is older than flwrs needs ($want): rustup update"
+
+  # --- Build ----------------------------------------------------------------------
+  mkdir -p "$DEMO/bin" "$DEMO/packages" "$DEMO/.build/target"
+  cargo_profile=--release
+  [ "$PROFILE" = release ] || cargo_profile=
+  say "Building the flwrs server ($PROFILE; the first build takes a while)"
+  (cd "$SRC" && CARGO_TARGET_DIR="$DEMO/.build/target/server" cargo build --quiet $cargo_profile -p flwrs-app)
+  cp "$DEMO/.build/target/server/$PROFILE/flwrs-app" "$DEMO/bin/flwrs-app"
+
+  if [ -z "$PLUGINS" ]; then
+    # The plugins the scene uses.
+    PLUGINS=$(grep -v '^ *#' "$DEMO/scene/plugins.txt" | tr -s ' \t\r' '\n\n\n' | grep -v '^$' | tr '\n' ' ')
+  elif [ "$PLUGINS" = all ]; then
+    PLUGINS=
+    for m in "$SRC"/plugins/*/manifest.json; do
+      PLUGINS="$PLUGINS $(basename "$(dirname "$m")")"
+    done
   fi
-  git -C "$SRC" checkout --quiet --detach "$REF" 2>/dev/null ||
-    git -C "$SRC" checkout --quiet --detach "origin/$REF" ||
-    die "no such flwrs ref: $REF"
-  say "flwrs at $REF ($(git -C "$SRC" rev-parse --short HEAD))"
-fi
-[ -f "$SRC/Cargo.toml" ] || die "$SRC isn't a flwrs checkout (no Cargo.toml)"
-
-want=$(sed -n 's/^rust-version *= *"\([0-9.]*\)".*/\1/p' "$SRC/Cargo.toml" | head -n 1)
-have=$(cd "$SRC" && rustc --version | sed 's/^rustc \([0-9.]*\).*/\1/')
-older=$(printf '%s\n%s\n' "$want" "$have" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)
-[ "$older" = "$want" ] || die "Rust $have is older than flwrs needs ($want): rustup update"
-
-# --- Build ----------------------------------------------------------------------
-mkdir -p "$DEMO/bin" "$DEMO/packages" "$DEMO/.build/target"
-cargo_profile=--release
-[ "$PROFILE" = release ] || cargo_profile=
-say "Building the flwrs server ($PROFILE; the first build takes a while)"
-(cd "$SRC" && CARGO_TARGET_DIR="$DEMO/.build/target/server" cargo build --quiet $cargo_profile -p flwrs-app)
-cp "$DEMO/.build/target/server/$PROFILE/flwrs-app" "$DEMO/bin/flwrs-app"
-
-if [ -z "$PLUGINS" ]; then
-  # The plugins the scene uses.
-  PLUGINS=$(grep -v '^ *#' "$DEMO/scene/plugins.txt" | tr -s ' \t\r' '\n\n\n' | grep -v '^$' | tr '\n' ' ')
-elif [ "$PLUGINS" = all ]; then
-  PLUGINS=
-  for m in "$SRC"/plugins/*/manifest.json; do
-    PLUGINS="$PLUGINS $(basename "$(dirname "$m")")"
+  trellis_profile=
+  [ "$PROFILE" = release ] || trellis_profile=--debug
+  rm -f "$DEMO"/packages/*.zip
+  for p in $PLUGINS; do
+    [ -f "$SRC/plugins/$p/manifest.json" ] || die "no plugin $p in flwrs (plugins/$p/manifest.json)"
+    say "Packaging plugin $p"
+    # Each plugin in its own target folder (their builds enable other features).
+    (cd "$SRC" && CARGO_TARGET_DIR="$DEMO/.build/target/$p" \
+      cargo trellis package "plugins/$p" $trellis_profile --out "$DEMO/packages" >/dev/null)
   done
 fi
-trellis_profile=
-[ "$PROFILE" = release ] || trellis_profile=--debug
-rm -f "$DEMO"/packages/*.zip
-for p in $PLUGINS; do
-  [ -f "$SRC/plugins/$p/manifest.json" ] || die "no plugin $p in flwrs (plugins/$p/manifest.json)"
-  say "Packaging plugin $p"
-  # Each plugin in its own target folder (their builds enable other features).
-  (cd "$SRC" && CARGO_TARGET_DIR="$DEMO/.build/target/$p" \
-    cargo trellis package "plugins/$p" $trellis_profile --out "$DEMO/packages" >/dev/null)
-done
 
 # --- Models -------------------------------------------------------------------------
 mkdir -p "$DEMO/models"
@@ -151,7 +190,8 @@ stop_server() {
 trap 'stop_server' EXIT INT TERM
 python3 scene/setup.py wait 60
 python3 scene/setup.py plugins packages
+printf '%s\n' "$SCENE_PROFILE" >.data/profile
 python3 scene/setup.py scene models
 stop_server
 trap - EXIT INT TERM
-say "Installed. Start the demo with ./run"
+say "Installed ($SCENE_PROFILE profile). Start the demo with ./run"
