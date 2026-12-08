@@ -191,10 +191,13 @@ if ($NoBuild) {
             Where-Object { Test-Path (Join-Path $_.FullName 'manifest.json') } | ForEach-Object { $_.Name })
     }
     Remove-Item (Join-Path $Demo 'packages\*.zip') -ErrorAction SilentlyContinue
-    foreach ($p in $list) {
+    foreach ($entry in $list) {
+        # <plugin> or <plugin>:<flavor> (a trellis flavor, e.g. serial_source:remote)
+        $p, $flavor = $entry -split ':', 2
         if (-not (Test-Path (Join-Path $Src "plugins\$p\manifest.json"))) { Die "no plugin $p in flwrs (plugins\$p\manifest.json)" }
-        Say "Packaging plugin $p"
+        Say "Packaging plugin $entry"
         $trellisArgs = @('trellis', 'package', "plugins/$p", '--out', (Join-Path $Demo 'packages'))
+        if ($flavor) { $trellisArgs += @('--flavor', $flavor) }
         if ($DebugBuild) { $trellisArgs += '--debug' }
         Push-Location $Src
         try {

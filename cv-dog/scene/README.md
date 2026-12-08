@@ -14,6 +14,9 @@ and [`../run`](../run); the page is described in [`../README.md`](../README.md).
 ./install --no-build              # or no build: the server and packages already in bin/ and packages/
 ./run                             # then open http://127.0.0.1:8078/
 ./run --video clip.mjpeg          # a looped MJPEG recording instead of the camera
+./run --bind 0.0.0.0              # the page and the commands on every network (a screen elsewhere)
+./run --rotate 90                 # a camera mounted sideways: its picture turned clockwise
+./run --thermometer               # with the optional thermometer (../board/README.md)
 ```
 
 Until flwrs has its first release, `./install` alone stops and asks for
@@ -74,7 +77,9 @@ partly. Hold each gesture still for a couple of seconds.
 
 Everything it makes is gitignored and stays in `cv-dog/`. Re-running it is
 safe. `./run` starts the server, points the vision node at the camera (or
-`--video`), enables the scene, serves the page on port 8078, and on Ctrl+C
+`--video`), sets the push sink's address (`--bind`: 127.0.0.1 unless told
+otherwise; beyond loopback without auth, as the page can't send any),
+enables the scene, serves the page on port 8078 at the same address, and on Ctrl+C
 disables the scene and stops the server. The server's own UI is at
 http://127.0.0.1:8077/ while it runs: the scene, its nodes' logs and the
 graph's live view.
@@ -96,7 +101,8 @@ down properly) and then ends the server process.
 
 | File | What it is |
 |---|---|
-| `scene.json` | The scene: the vision node (`cv-source`) and the push sink (`http-push-sink`, SSE on `127.0.0.1:8090`, channel `dog`), and the edge between them. `"@graph"` and `"@include:<file>"` are filled in by `scene.py`. |
+| `scene.json` | The scene: the vision node (`cv-source`) and the push sink (`http-push-sink`, SSE on `127.0.0.1:8090`, channels `dog` and `temp`), and the edge between them. `"@graph"`, `"@include:<file>"` and `"@json:<file>"` are filled in by `scene.py`. |
+| `thermometer.json`, `thermometer/` | The optional thermometer: a remote serial source node (`serial-source-remote`, remote id `thermometer`) reading a GY-906-type infrared thermometer (`packet.json`, its out schema `out.json`), and its edge to the push sink (`mapping.lua`: each reading becomes a `temperature` message on channel `temp`). `./run --thermometer` adds them (with a token kept in `.data/thermometer.token`) and puts the hub on the `--bind` address, port 7400, where the plugin on the sensor's machine connects; `./run` without it removes them. |
 | `graph.json` | The vision graph (below). |
 | `dog.lua` | The rule that turns what the graph sees into commands. Every threshold is a named setting at its top. |
 | `mapping.lua` | The edge's mapping: a rule event becomes the SSE message the page reads. |

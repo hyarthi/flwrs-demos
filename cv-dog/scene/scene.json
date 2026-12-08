@@ -32,7 +32,7 @@
         "launch_args": {
           "listen": "127.0.0.1:8090",
           "allowed_origins": ["*"],
-          "allowed_channels": ["dog"],
+          "allowed_channels": ["dog", "temp"],
           "default_channel": "dog",
           "ack_mode": "buffered",
           "replay_events": 16

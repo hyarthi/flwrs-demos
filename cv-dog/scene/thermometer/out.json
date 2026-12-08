@@ -1,0 +1,19 @@
+{
+  "fields": [
+    {
+      "key": "receive_time",
+      "description": "When the message's last byte was read",
+      "type": "DATETIME"
+    },
+    {
+      "key": "object_c",
+      "description": "What the sensor looks at, °C",
+      "type": "F64"
+    },
+    {
+      "key": "ambient_c",
+      "description": "The sensor itself, °C",
+      "type": "F64"
+    }
+  ]
+}

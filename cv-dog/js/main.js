@@ -8,11 +8,13 @@
     const c = { ...(window.CVDOG_CONFIG || {}) };
     const q = new URLSearchParams(location.search);
     for (const [k, v] of q) {
-      if (['mirror', 'debug', 'ascii', 'captions'].includes(k)) c[k] = v !== '0' && v !== 'false';
-      else if (k === 'stale_ms') c[k] = Number(v);
+      if (['mirror', 'debug', 'ascii', 'captions', 'hints', 'climate'].includes(k)) c[k] = v !== '0' && v !== 'false';
+      else if (['stale_ms', 'cold_below', 'hot_above', 'climate_hold_ms'].includes(k)) c[k] = Number(v);
       else c[k] = v;
     }
-    c.streamUrl = c.stream || `${String(c.sink || '').replace(/\/$/, '')}/subscribe/${encodeURIComponent(c.channel || 'dog')}`;
+    const sink = String(c.sink || '').replace(/\/$/, '');
+    c.streamUrl = c.stream || `${sink}/subscribe/${encodeURIComponent(c.channel || 'dog')}`;
+    c.tempUrl = c.temp_stream || `${sink}/subscribe/${encodeURIComponent(c.temp_channel || 'temp')}`;
     return c;
   }
 
@@ -29,10 +31,26 @@
     ['⇧←/→', 'run', null],
     ['Space', 'stop', { command: 'stop' }],
     ['I', 'idle', { command: 'idle' }],
+    ['1 / 2 / 3', 'pretend 5 / 20 / 35 °C', null],
+    ['0', 'real temperature again', null],
     ['O', 'owner found', { command: 'owner', person: 'keyboard' }],
     ['L', 'owner lost', { command: 'owner_lost', person: 'keyboard' }],
     ['G', 'debug panel', null],
     ['H', 'this help', null],
+  ];
+
+  // The gestures shown along the bottom: sign, what it is, what the dog does,
+  // and the commands that light the tile up.
+  const HINTS = [
+    ['👍', 'thumb up', 'wags', ['wag']],
+    ['✊', 'fist', 'sits', ['sit']],
+    ['✋', 'open palm', 'stands up', ['stand']],
+    ['🙌', 'both arms up', 'begs', ['beg']],
+    ['✊✋', 'fist–palm twice', 'barks', ['bark']],
+    ['👎', 'thumb down', 'plays dead', ['play_dead']],
+    ['✌️', 'victory', 'jumps', ['jump']],
+    ['☝️', 'finger up', 'turns around', ['turn']],
+    ['🚶', 'walk sideways', 'walks with you', ['walk', 'run']],
   ];
 
   async function main() {
@@ -75,8 +93,31 @@
       log.length = Math.min(log.length, 10);
     };
 
+    // Gesture hints: a tile per gesture; the one the dog acts on lights up.
+    const hintsEl = document.getElementById('hints');
+    const tiles = new Map();
+    if (cfg.hints) {
+      document.body.classList.add('with-hints');
+      const esc0 = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+      hintsEl.innerHTML =
+        (cfg.hint_note ? `<p class="note">${esc0(cfg.hint_note)}</p>` : '') +
+        '<ul>' + HINTS.map(([sign, what, does]) =>
+          `<li><span class="sign" aria-hidden="true">${sign}</span><span class="what">${esc0(what)}</span><span class="does">${esc0(does)}</span></li>`).join('') + '</ul>';
+      hintsEl.querySelectorAll('li').forEach((li, i) => {
+        for (const c of HINTS[i][3]) tiles.set(c, li);
+      });
+    }
+    const light = (command) => {
+      const li = tiles.get(command);
+      if (!li) return;
+      li.classList.remove('hit');
+      void li.offsetWidth; // restart the animation
+      li.classList.add('hit');
+    };
+
     const apply = (cmd, source) => {
       cmd = { ...cmd };
+      light(cmd.command);
       if (cfg.mirror && (cmd.command === 'walk' || cmd.command === 'run')) {
         cmd.direction = cmd.direction === 'right' ? 'left' : 'right';
       }
@@ -94,6 +135,24 @@
       dog.command(cmd);
     };
 
+    // The weather, from the thermometer's feed (when the scene has one).
+    const climate = new ns.Climate({
+      coldBelow: cfg.cold_below, hotAbove: cfg.hot_above, holdMs: cfg.climate_hold_ms,
+      onChange: (zone, was) => note(`climate: ${was} → ${zone}`),
+    });
+    const backdrop = new ns.Backdrop();
+    const breath = new ns.Breath();
+    let tempState = 'off', tempDetail = '', pretend = null;
+    const tempFeed = cfg.climate ? new ns.Feed(cfg.tempUrl, {
+      onCommand: (cmd) => {
+        if (cmd.command === 'temperature' && pretend === null) climate.reading(Number(cmd.object_c));
+      },
+      onState: (s, d) => { tempState = s; tempDetail = d || ''; },
+      onLog: note,
+      staleMs: 0,
+    }) : null;
+    if (tempFeed) tempFeed.start();
+
     const feed = new ns.Feed(cfg.streamUrl, {
       onCommand: apply,
       onState: (s, d) => { feedState = s; feedDetail = d || ''; },
@@ -107,7 +166,8 @@
     let debugOn = !!cfg.debug;
     const toggle = (el, on) => el.classList.toggle('on', on);
     toggle(debugEl, debugOn);
-    setTimeout(() => hintEl.classList.add('gone'), 4000);
+    if (cfg.hints) hintEl.classList.add('gone');
+    else setTimeout(() => hintEl.classList.add('gone'), 4000);
 
     window.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -118,6 +178,11 @@
         return;
       }
       if (k === 'G') { debugOn = !debugOn; toggle(debugEl, debugOn); return; }
+      if (cfg.climate && ['0', '1', '2', '3'].includes(k)) {
+        pretend = { 0: null, 1: 5, 2: 20, 3: 35 }[k];
+        note(pretend === null ? 'key: real temperature' : `key: pretend ${pretend} °C`);
+        return;
+      }
       if (k === 'H' || k === '?') { helpEl.classList.toggle('on'); return; }
       if (k === 'Escape') { helpEl.classList.remove('on'); return; }
       const key = k === ' ' ? 'Space' : k;
@@ -126,6 +191,13 @@
     });
 
     const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    // The clocks' difference the feed sees (this page's minus the scene's).
+    const clockText = (ms) => {
+      if (ms === null) return '–';
+      const sign = ms < 0 ? '−' : '+';
+      const a = Math.abs(ms) / 1000;
+      return a < 60 ? `${sign}${a.toFixed(2)} s` : `${sign}${Math.floor(a / 3600)} h ${Math.floor((a % 3600) / 60)} min`;
+    };
     let lastDebug = 0;
     const renderDebug = (now) => {
       if (!debugOn || now - lastDebug < 200) return;
@@ -136,18 +208,31 @@
         `<div class="url">${esc(cfg.streamUrl)}</div>` +
         `<div><b>dog</b> ${rendererName} · ${esc(v.state)} · ${esc(v.anim)} · ${v.posture}${dog.moving ? ` · ${dog.moving.mode} ${dog.moving.dir}` : ''}</div>` +
         `<div><b>owner</b> ${owner === null ? '–' : '#' + esc(owner)}</div>` +
+        `<div><b>clocks</b> ${clockText(feed.fresh.offset())}</div>` +
+        (cfg.climate
+          ? `<div><b>climate</b> ${esc(climate.zone)}${climate.candidate !== climate.zone ? ` (→ ${esc(climate.candidate)})` : ''} · ` +
+            `${climate.celsius === null ? '–' : climate.celsius.toFixed(1) + ' °C'}${pretend !== null ? ' (pretend)' : ''}` +
+            ` · <span class="feed-${tempState}">${tempState}</span> ${esc(tempDetail)}</div>`
+          : '') +
         `<ol>${log.map((l) => `<li>${esc(l)}</li>`).join('')}</ol>`;
     };
 
     // Expose a little for tests and the console.
-    window.cvdog = { dog, apply, feed: () => ({ state: feedState, detail: feedDetail }), renderer: rendererName, owner: () => owner, log };
+    window.cvdog = { dog, apply, climate, feed: () => ({ state: feedState, detail: feedDetail }), renderer: rendererName, owner: () => owner, log };
 
     let last = performance.now();
     const frame = (now) => {
-      const dt = Math.min(100, now - last);
+      // Never backwards: a browser's first frame time may be earlier than
+      // the page's own start (the board's WebView does it).
+      const dt = Math.max(0, Math.min(100, now - last));
       last = now;
       dog.update(dt);
-      renderer.draw(dog.view(), { w: stage.clientWidth, h: stage.clientHeight });
+      if (pretend !== null) climate.reading(pretend, now);
+      climate.update(dt, now);
+      backdrop.paint(climate);
+      breath.update(dt, climate.breath, renderer.mouth);
+      renderer.draw(dog.view(), { w: stage.clientWidth, h: stage.clientHeight },
+        { pant: climate.pant, t: now, breath: breath.puffs.length ? breath : null });
       renderDebug(now);
       requestAnimationFrame(frame);
     };

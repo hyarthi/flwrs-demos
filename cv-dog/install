@@ -9,7 +9,8 @@
 #   ./install --ref main         a branch, tag or commit of flwrs instead
 #   ./install --flwrs <path>     a local flwrs checkout as it is (development)
 #   ./install --plugins a,b      build these plugins (default: the ones the
-#                                scene uses, listed in scene/plugins.txt)
+#                                scene uses, listed in scene/plugins.txt;
+#                                <plugin>:<flavor> for a flavor)
 #   ./install --plugins all      build every flwrs plugin
 #   ./install --debug            debug builds (faster to build, slower to run)
 #   ./install --no-build         build nothing: use the server in bin/ and the
@@ -146,12 +147,16 @@ else
   trellis_profile=
   [ "$PROFILE" = release ] || trellis_profile=--debug
   rm -f "$DEMO"/packages/*.zip
-  for p in $PLUGINS; do
+  for entry in $PLUGINS; do
+    # <plugin> or <plugin>:<flavor> (a trellis flavor, e.g. serial_source:remote)
+    p=${entry%%:*}
+    flavor=
+    [ "$p" = "$entry" ] || flavor="--flavor ${entry#*:}"
     [ -f "$SRC/plugins/$p/manifest.json" ] || die "no plugin $p in flwrs (plugins/$p/manifest.json)"
-    say "Packaging plugin $p"
+    say "Packaging plugin $entry"
     # Each plugin in its own target folder (their builds enable other features).
     (cd "$SRC" && CARGO_TARGET_DIR="$DEMO/.build/target/$p" \
-      cargo trellis package "plugins/$p" $trellis_profile --out "$DEMO/packages" >/dev/null)
+      cargo trellis package "plugins/$p" $flavor $trellis_profile --out "$DEMO/packages" >/dev/null)
   done
 fi
 

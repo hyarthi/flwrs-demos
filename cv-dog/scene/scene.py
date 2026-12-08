@@ -1,8 +1,9 @@
 """The demo's scene from its readable files, for the installer and the tests.
 
 Python 3.8+, standard library only. A string value "@include:<file>" in
-graph.json or scene.json is replaced by that file's text (relative to this
-folder), and "@graph" in scene.json by the graph.
+graph.json, scene.json or thermometer.json is replaced by that file's text
+(relative to this folder), "@json:<file>" by the JSON value it holds, and
+"@graph" in scene.json by the graph.
 
 A profile (profiles/<name>.json) adapts the demo to a kind of machine: its
 "graph" and "scene" are JSON merge patches (RFC 7396) over graph.json and
@@ -47,6 +48,8 @@ def _merge(target, patch):
 def _resolve(value):
     if isinstance(value, str) and value.startswith("@include:"):
         return (HERE / value[len("@include:"):]).read_text()
+    if isinstance(value, str) and value.startswith("@json:"):
+        return json.loads((HERE / value[len("@json:"):]).read_text())
     if isinstance(value, dict):
         return {k: _resolve(v) for k, v in value.items()}
     if isinstance(value, list):
@@ -77,6 +80,12 @@ def scene(profile=None):
         return value
 
     return fill(s)
+
+
+def thermometer():
+    """The optional thermometer (thermometer.json): its node and its edge to
+    the page, includes inlined."""
+    return _resolve(json.loads((HERE / "thermometer.json").read_text()))
 
 
 if __name__ == "__main__":

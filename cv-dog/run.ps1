@@ -6,6 +6,16 @@ disables the scene and stops everything.
   .\run.ps1                  the page at http://127.0.0.1:8078/
   .\run.ps1 -Open            and open it in the browser
   .\run.ps1 -Video <file>    an MJPEG recording instead of the camera (looped)
+  .\run.ps1 -Rotate <deg>    turn the picture 90, 180 or 270 degrees clockwise,
+                             for a camera mounted sideways or upside down
+  .\run.ps1 -Bind <addr>     serve the page and the dog's commands on <addr>
+                             instead of 127.0.0.1, e.g. 0.0.0.0 for every
+                             network, so a screen on another machine can open
+                             http://<this machine>:8078/ (no login: use it on
+                             a private network only). The flwrs UI stays local.
+  .\run.ps1 -Thermometer     with the thermometer (board\README.md): its plugin
+                             connects to the hub on <addr>:7400. Without it,
+                             the thermometer node is removed from the scene.
 
 The Windows version of ./run: keep the two in step. Untested on Windows
 (flwrs has no Windows CI yet either).
@@ -13,7 +23,10 @@ The Windows version of ./run: keep the two in step. Untested on Windows
 [CmdletBinding()]
 param(
     [switch]$Open,
+    [switch]$Thermometer,
     [string]$Video = '',
+    [string]$Bind = '127.0.0.1',
+    [ValidateSet('0', '90', '180', '270')][string]$Rotate = '0',
     [switch]$Help
 )
 Set-StrictMode -Version 3
@@ -61,23 +74,35 @@ New-Item -ItemType Directory -Force (Join-Path $Demo '.data') | Out-Null
 # The server and the page server in hidden windows of their own, so a Ctrl+C
 # here reaches only this script, whose finally block disables the scene
 # before it stops them.
-$server = Start-Process -FilePath $exe -ArgumentList @('--config', 'scene/config.toml') `
+$config = 'scene/config.toml'
+if ($Thermometer) {
+    Setup @('config', '.data/config.toml', $Bind)
+    $config = '.data/config.toml'
+}
+$server = Start-Process -FilePath $exe -ArgumentList @('--config', $config) `
     -WorkingDirectory $Demo -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput (Join-Path $Demo '.data\server.log') `
     -RedirectStandardError (Join-Path $Demo '.data\server.err.log')
 $page = $null
 try {
     Setup @('wait', '60')
-    if ($Video) { Setup @('input-video', $Video) } else { Setup @('input-camera') }
+    if ($Video) { Setup @('input-video', $Video, $Rotate) } else { Setup @('input-camera', $Rotate) }
+    Setup @('listen', $Bind)
+    Setup @('thermometer', $(if ($Thermometer) { 'on' } else { 'off' }))
     Setup @('enable')
     $page = Start-Process -FilePath $Py `
-        -ArgumentList ($PyArgs + @('-m', 'http.server', "$PagePort", '--bind', '127.0.0.1', '--directory', $Demo)) `
+        -ArgumentList ($PyArgs + @('-m', 'http.server', "$PagePort", '--bind', $Bind, '--directory', $Demo)) `
         -WindowStyle Hidden -PassThru
-    $url = "http://127.0.0.1:$PagePort/"
+    $url = switch -Regex ($Bind) {
+        '^(0\.0\.0\.0|::)$' { "http://<this machine's address>:$PagePort/" }
+        ':' { "http://[$Bind]:$PagePort/" }
+        default { "http://${Bind}:$PagePort/" }
+    }
     Write-Host "The dog: $url"
     Write-Host 'flwrs:   http://127.0.0.1:8077/ (the server, its scene and logs)'
+    if ($Thermometer) { Write-Host "The thermometer connects to ${Bind}:7400 (remote id thermometer)." }
     Write-Host 'Ctrl+C stops.'
-    if ($Open) { Start-Process $url }
+    if ($Open -and $Bind -notmatch '^(0\.0\.0\.0|::)$') { Start-Process $url }
     # Wait in short steps, so Ctrl+C is handled promptly.
     while (-not $server.HasExited) { Start-Sleep -Milliseconds 500 }
 } finally {

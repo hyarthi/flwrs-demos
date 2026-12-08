@@ -177,8 +177,13 @@ function toWorld(local, parent) {
   };
 }
 
-/** The world-space pose of an animation at `time` (ms). */
-function pose(anim, time) {
+/**
+ * The world-space pose of an animation at `time` (ms). `adjust`, if given,
+ * may change a bone's local placement before its children follow it:
+ * `adjust(timelineName, info)` returns the info to use (procedural motion
+ * on top of the clip, such as panting). Objects carry their timeline's name.
+ */
+function pose(anim, time, adjust) {
   const len = anim.length;
   if (anim.looping && len > 0) time = ((time % len) + len) % len;
   else time = Math.max(0, Math.min(time, len));
@@ -202,10 +207,15 @@ function pose(anim, time) {
 
   const bones = [];
   for (const ref of mk.bones) {
-    bones[ref.id] = toWorld(sample(ref), ref.parent >= 0 ? bones[ref.parent] : null);
+    let local = sample(ref);
+    if (adjust) local = adjust(anim.timelines[ref.timeline].name, local);
+    bones[ref.id] = toWorld(local, ref.parent >= 0 ? bones[ref.parent] : null);
   }
   const objects = mk.objects
-    .map((ref) => ({ z: ref.z, info: toWorld(sample(ref), ref.parent >= 0 ? bones[ref.parent] : null) }))
+    .map((ref) => ({
+      z: ref.z,
+      info: { ...toWorld(sample(ref), ref.parent >= 0 ? bones[ref.parent] : null), name: anim.timelines[ref.timeline].name },
+    }))
     .sort((p, q) => p.z - q.z)
     .map((o) => o.info);
   return { bones, objects };
@@ -241,20 +251,26 @@ class SpriterRig {
 
   length(name) { return this.data.animations[name].length; }
 
-  pose(name, time) { return pose(this.data.animations[name], time); }
+  pose(name, time, adjust) { return pose(this.data.animations[name], time, adjust); }
+
+  /** An object's corners in Spriter units (y up), as drawn. */
+  corners(o) {
+    const f = this.data.folders[o.folder][o.file];
+    const pvx = Number.isNaN(o.pivotX) ? f.pivotX : o.pivotX;
+    const pvy = Number.isNaN(o.pivotY) ? f.pivotY : o.pivotY;
+    const r = (o.angle * Math.PI) / 180, s = Math.sin(r), c = Math.cos(r);
+    return [[0, 0], [1, 0], [0, 1], [1, 1]].map(([u, v]) => {
+      const lx = (u - pvx) * f.width * o.scaleX;
+      const ly = (v - pvy) * f.height * o.scaleY;
+      return [o.x + lx * c - ly * s, o.y + lx * s + ly * c];
+    });
+  }
 
   /** The pose's bounding box in Spriter units (y up). */
   bounds(name, time) {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const o of this.pose(name, time).objects) {
-      const f = this.data.folders[o.folder][o.file];
-      const pvx = Number.isNaN(o.pivotX) ? f.pivotX : o.pivotX;
-      const pvy = Number.isNaN(o.pivotY) ? f.pivotY : o.pivotY;
-      const r = (o.angle * Math.PI) / 180, s = Math.sin(r), c = Math.cos(r);
-      for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-        const lx = (u - pvx) * f.width * o.scaleX;
-        const ly = (v - pvy) * f.height * o.scaleY;
-        const x = o.x + lx * c - ly * s, y = o.y + lx * s + ly * c;
+      for (const [x, y] of this.corners(o)) {
         minX = Math.min(minX, x); maxX = Math.max(maxX, x);
         minY = Math.min(minY, y); maxY = Math.max(maxY, y);
       }
@@ -264,7 +280,12 @@ class SpriterRig {
 
   /** Draws a pose with the current canvas transform (Spriter units, y up). */
   draw(ctx, name, time) {
-    for (const o of this.pose(name, time).objects) {
+    this.drawPose(ctx, this.pose(name, time));
+  }
+
+  /** Draws a pose from `pose()` (Spriter units, y up). */
+  drawPose(ctx, p) {
+    for (const o of p.objects) {
       const f = this.data.folders[o.folder][o.file];
       const img = this.images[`${o.folder}/${o.file}`];
       if (!img || o.a <= 0) continue;

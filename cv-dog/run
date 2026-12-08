@@ -6,6 +6,18 @@
 #   ./run                 the page at http://127.0.0.1:8078/
 #   ./run --open          and open it in the browser
 #   ./run --video <file>  an MJPEG recording instead of the camera (looped)
+#   ./run --rotate <deg>  turn the picture 90, 180 or 270 degrees clockwise,
+#                         for a camera mounted sideways or upside down
+#   ./run --bind <addr>   serve the page and the dog's commands on <addr>
+#                         instead of 127.0.0.1, e.g. 0.0.0.0 for every
+#                         network, so a screen on another machine can open
+#                         http://<this machine>:8078/ (no login: use it on a
+#                         private network only). The flwrs UI stays local.
+#   ./run --thermometer   with the thermometer (board/README.md): its plugin,
+#                         on the machine with the sensor, connects to the
+#                         hub on <addr>:7400; the dog feels the cold and
+#                         the heat. Without it, the thermometer node is
+#                         removed from the scene.
 #
 # run.ps1 is the Windows version: keep the two in step.
 set -eu
@@ -14,11 +26,17 @@ DEMO=$(cd "$(dirname "$0")" && pwd)
 PAGE_PORT=8078
 OPEN=
 VIDEO=
+BIND=127.0.0.1
+ROTATE=0
+THERMO=
 
 die() { printf 'run: %s\n' "$*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
   case $1 in
     --open) OPEN=1; shift ;;
+    --thermometer) THERMO=1; shift ;;
+    --rotate) [ $# -ge 2 ] || die "--rotate needs degrees"; ROTATE=$2; shift 2 ;;
+    --bind) [ $# -ge 2 ] || die "--bind needs an address"; BIND=$2; shift 2 ;;
     --video) [ $# -ge 2 ] || die "--video needs a file"; VIDEO=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
@@ -30,11 +48,18 @@ cd "$DEMO"
 command -v python3 >/dev/null 2>&1 || die "python3 is needed"
 
 mkdir -p .data
+# The server's config: the demo's, or with the hub where the thermometer's
+# plugin can reach it.
+CONFIG=scene/config.toml
+if [ -n "$THERMO" ]; then
+  python3 scene/setup.py config .data/config.toml "$BIND"
+  CONFIG=.data/config.toml
+fi
 # The server and the page server in process groups of their own (job
 # control), so a Ctrl+C reaches only this script, which disables the scene
 # before it stops the server.
 set -m
-./bin/flwrs-app --config scene/config.toml >>.data/server.log 2>&1 &
+./bin/flwrs-app --config "$CONFIG" >>.data/server.log 2>&1 &
 server=$!
 page=
 stop() {
@@ -49,18 +74,30 @@ trap stop EXIT INT TERM
 
 python3 scene/setup.py wait 60
 if [ -n "$VIDEO" ]; then
-  python3 scene/setup.py input-video "$VIDEO"
+  python3 scene/setup.py input-video "$VIDEO" "$ROTATE"
 else
-  python3 scene/setup.py input-camera
+  python3 scene/setup.py input-camera "$ROTATE"
+fi
+python3 scene/setup.py listen "$BIND"
+if [ -n "$THERMO" ]; then
+  python3 scene/setup.py thermometer on
+else
+  python3 scene/setup.py thermometer off
 fi
 python3 scene/setup.py enable
-python3 -m http.server "$PAGE_PORT" --bind 127.0.0.1 --directory "$DEMO" >/dev/null 2>&1 &
+python3 -m http.server "$PAGE_PORT" --bind "$BIND" --directory "$DEMO" >/dev/null 2>&1 &
 page=$!
 set +m
 
-url="http://127.0.0.1:$PAGE_PORT/"
-printf 'The dog: %s\nflwrs:   http://127.0.0.1:8077/ (the server, its scene and logs)\nCtrl+C stops.\n' "$url"
-if [ -n "$OPEN" ]; then
+case $BIND in
+  0.0.0.0|::) url="http://<this machine's address>:$PAGE_PORT/" ;;
+  *:*) url="http://[$BIND]:$PAGE_PORT/" ;;
+  *) url="http://$BIND:$PAGE_PORT/" ;;
+esac
+printf 'The dog: %s\nflwrs:   http://127.0.0.1:8077/ (the server, its scene and logs)\n' "$url"
+[ -z "$THERMO" ] || printf 'The thermometer connects to %s:7400 (remote id thermometer).\n' "$BIND"
+printf 'Ctrl+C stops.\n'
+if [ -n "$OPEN" ] && [ "$BIND" != 0.0.0.0 ] && [ "$BIND" != :: ]; then
   (command -v open >/dev/null 2>&1 && open "$url") || (command -v xdg-open >/dev/null 2>&1 && xdg-open "$url") || true
 fi
 wait "$server"

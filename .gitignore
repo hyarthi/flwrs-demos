@@ -17,3 +17,8 @@ cv-dog/scene/packages/
 
 .DS_Store
 __pycache__/
+
+# The kiosk app's build output and its signing key (see kiosk/README.md)
+kiosk/build/
+kiosk/dist/
+kiosk/.keystore/

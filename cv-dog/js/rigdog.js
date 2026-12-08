@@ -1,6 +1,7 @@
 // Draws the purchased dog's Spriter rig on a canvas at any size.
 (function () {
   'use strict';
+  const ns = (window.CvDog = window.CvDog || {});
 
   class RigDog {
     constructor(stage, rig) {
@@ -80,7 +81,12 @@
       return below > this.box.height * 0.02 ? below : 0;
     }
 
-    draw(view, size) {
+    /**
+     * Draws the dog. `fx` (optional): `pant` (0..1) and `t` (ms) for
+     * panting, `breath` (a Breath) drawn over the dog. Afterwards `mouth`
+     * says where the nose is on the canvas, for the breath.
+     */
+    draw(view, size, fx = {}) {
       const dpr = window.devicePixelRatio || 1;
       const W = Math.round(size.w * dpr), H = Math.round(size.h * dpr);
       if (this.canvas.width !== W || this.canvas.height !== H) {
@@ -101,11 +107,34 @@
       ctx.ellipse(view.x * W, floor, Math.max(10, sw), Math.max(4, sw * 0.08), 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
-      ctx.translate(view.x * W, floor - view.hop * H);
-      ctx.scale(view.flip * scale, view.squash * scale);
+      const ox = view.x * W, oy = floor - view.hop * H;
+      const sx = view.flip * scale, sy = view.squash * scale;
+      const lift = this.lift(view.anim, view.time);
+      ctx.translate(ox, oy);
+      ctx.scale(sx, sy);
       // Feet on the floor, centred; lying poses lifted to rest on it.
-      ctx.translate(-this.box.cx, this.box.feet - this.lift(view.anim, view.time));
-      this.rig.draw(ctx, view.anim, view.time);
+      ctx.translate(-this.box.cx, this.box.feet - lift);
+      const p = this.rig.pose(view.anim, view.time, ns.panting && ns.panting(fx.pant, fx.t || 0, view.anim));
+      this.rig.drawPose(ctx, p);
+
+      // The nose's front (the art faces left: its leftmost corner) on the canvas.
+      const nose = p.objects.find((o) => o.name === 'nose');
+      this.mouth = null;
+      if (nose) {
+        const cs = this.rig.corners(nose);
+        const front = cs.reduce((a, b) => (b[0] < a[0] ? b : a));
+        const midY = cs.reduce((a, b) => a + b[1], 0) / cs.length;
+        this.mouth = {
+          x: ox + sx * (front[0] - this.box.cx),
+          y: oy + sy * (-midY + this.box.feet - lift),
+          dir: view.flip >= 0 ? -1 : 1,
+          size: this.box.height * scale,
+        };
+      }
+      if (fx.breath) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        fx.breath.draw(ctx);
+      }
     }
 
     clear() {
@@ -113,6 +142,5 @@
     }
   }
 
-  const ns = (window.CvDog = window.CvDog || {});
   ns.RigDog = RigDog;
 })();

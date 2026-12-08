@@ -1,0 +1,78 @@
+#!/bin/sh
+# Puts the thermometer's flwrs plugin on an Android board (the stand's
+# screen, a GY-906 thermometer on its serial port) and has the flwrs kiosk
+# app (../../kiosk) start it and keep it running. Run it on the machine that
+# runs the demo, with ADB to the board. See README.md.
+#
+#   board/setup-thermometer --binary <flwrs-serial-source> --hub <host>:7400
+#       --binary   the serial source built for the board (README.md)
+#       --hub      where the plugin finds the demo's hub: the address
+#                  ./run --bind gets, port 7400
+#       --device   the sensor's port (default /dev/ttyS1)
+#       -s         the board's ADB serial, if ADB has more than one device
+#   board/setup-thermometer --remove [-s <serial>]
+#                  the kiosk stops running it; the files are removed
+set -eu
+
+DEMO=$(cd "$(dirname "$0")/.." && pwd)
+DIR=/data/local/tmp/flwrs
+BINARY=
+HUB=
+DEVICE=/dev/ttyS1
+REMOVE=
+ADB=adb
+
+die() { printf 'setup-thermometer: %s\n' "$*" >&2; exit 1; }
+while [ $# -gt 0 ]; do
+  case $1 in
+    --binary) [ $# -ge 2 ] || die "--binary needs a file"; BINARY=$2; shift 2 ;;
+    --hub) [ $# -ge 2 ] || die "--hub needs <host>:<port>"; HUB=$2; shift 2 ;;
+    --device) [ $# -ge 2 ] || die "--device needs a path"; DEVICE=$2; shift 2 ;;
+    -s) [ $# -ge 2 ] || die "-s needs a serial"; ADB="adb -s $2"; shift 2 ;;
+    --remove) REMOVE=1; shift ;;
+    -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+    *) die "unknown option $1 (see --help)" ;;
+  esac
+done
+command -v adb >/dev/null 2>&1 || die "adb is needed"
+
+kiosk_helper() {
+  # The kiosk app keeps its helper command, and runs it at once.
+  $ADB shell "am start -n io.flwrs.kiosk/.KioskActivity -e helper '$1'" >/dev/null
+}
+
+if [ -n "$REMOVE" ]; then
+  kiosk_helper ''
+  $ADB shell "rm -rf $DIR"
+  echo "Removed: the kiosk runs no helper, and $DIR is gone."
+  exit 0
+fi
+
+[ -n "$BINARY" ] && [ -f "$BINARY" ] || die "--binary <file> is needed (see README.md)"
+case $HUB in
+  *:*) HOST=${HUB%:*}; PORT=${HUB##*:} ;;
+  *) die "--hub <host>:<port> is needed, e.g. 192.168.50.1:7400" ;;
+esac
+command -v python3 >/dev/null 2>&1 || die "python3 is needed"
+TOKEN=$(python3 "$DEMO/scene/setup.py" thermometer-token)
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+# What the kiosk runs. The token is the thermometer node's (scene/setup.py).
+cat >"$TMP/thermometer.sh" <<SCRIPT
+#!/system/bin/sh
+# The cv-dog thermometer: a flwrs serial source reading $DEVICE, connecting
+# to the demo's hub. Started (and restarted) by the flwrs kiosk app.
+export FLWRS_TOKEN=$TOKEN
+exec $DIR/flwrs-serial-source --id thermometer --host $HOST --port $PORT \\
+  --device $DEVICE --baud 9600 --packet $DIR/packet.json --on-decode-error drop
+SCRIPT
+
+$ADB shell "mkdir -p $DIR"
+$ADB push "$BINARY" "$DIR/flwrs-serial-source" >/dev/null
+$ADB push "$DEMO/scene/thermometer/packet.json" "$DIR/packet.json" >/dev/null
+$ADB push "$TMP/thermometer.sh" "$DIR/thermometer.sh" >/dev/null
+# Readable and runnable by the kiosk app (another user than ADB's shell).
+$ADB shell "chmod 755 $DIR $DIR/flwrs-serial-source $DIR/thermometer.sh && chmod 644 $DIR/packet.json"
+kiosk_helper "sh $DIR/thermometer.sh"
+echo "The kiosk now runs the thermometer (to $HOST:$PORT). Its output: adb logcat -s FlwrsKiosk"

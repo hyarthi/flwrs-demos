@@ -1,0 +1,22 @@
+{
+  "node": {
+    "key": "thermometer",
+    "plugin_id": "serial-source-remote",
+    "position": {"x": 0, "y": 160},
+    "config": {
+      "launch": "remote",
+      "remote_id": "thermometer",
+      "launch_args": {
+        "device": "/dev/ttyS1",
+        "baud": 9600,
+        "packet": "@json:thermometer/packet.json",
+        "on_decode_error": "drop",
+        "out_schema": "@json:thermometer/out.json"
+      }
+    }
+  },
+  "edge": {
+    "to": "page",
+    "mapping": {"script": {"lua": "@include:thermometer/mapping.lua"}}
+  }
+}
